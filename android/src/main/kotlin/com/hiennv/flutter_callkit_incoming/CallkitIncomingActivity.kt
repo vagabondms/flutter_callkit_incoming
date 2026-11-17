@@ -9,7 +9,6 @@ package com.hiennv.flutter_callkit_incoming
 
 import android.app.Activity
 import android.app.KeyguardManager
-import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -36,13 +35,14 @@ import de.hdodenhof.circleimageview.CircleImageView
 import kotlin.math.abs
 import android.view.ViewGroup.MarginLayoutParams
 import android.os.PowerManager
-import android.provider.Settings
 import android.text.TextUtils
 import android.util.Log
 
 class CallkitIncomingActivity : Activity() {
 
     companion object {
+
+        private const val TAG = "CallkitIncomingActivity"
 
         private const val ACTION_ENDED_CALL_INCOMING =
             "com.hiennv.flutter_callkit_incoming.ACTION_ENDED_CALL_INCOMING"
@@ -83,6 +83,8 @@ class CallkitIncomingActivity : Activity() {
 
     private var endedCallkitIncomingBroadcastReceiver = EndedCallkitIncomingBroadcastReceiver()
 
+    private var wakeLock: PowerManager.WakeLock? = null
+
     private lateinit var ivBackground: ImageView
     private lateinit var llBackgroundAnimation: RippleRelativeLayout
 
@@ -101,16 +103,6 @@ class CallkitIncomingActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val notificationManager =
-                getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (!notificationManager.canUseFullScreenIntent()) {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
-                    flags = FLAG_ACTIVITY_NEW_TASK
-                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                })
-            }
-        }
         requestedOrientation = if (!Utils.isTablet(this@CallkitIncomingActivity)) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {
@@ -133,7 +125,7 @@ class CallkitIncomingActivity : Activity() {
             registerReceiver(
                 endedCallkitIncomingBroadcastReceiver,
                 IntentFilter("${packageName}.${ACTION_ENDED_CALL_INCOMING}"),
-                Context.RECEIVER_EXPORTED,
+                Context.RECEIVER_NOT_EXPORTED,
             )
         } else {
             registerReceiver(
@@ -145,13 +137,25 @@ class CallkitIncomingActivity : Activity() {
     }
 
     private fun wakeLockRequest(duration: Long) {
-
+        releaseWakeLock()
         val pm = applicationContext.getSystemService(POWER_SERVICE) as PowerManager
-        val wakeLock = pm.newWakeLock(
+        wakeLock = pm.newWakeLock(
             PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.FULL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
             "Callkit:PowerManager"
-        )
-        wakeLock.acquire(duration)
+        ).also { it.acquire(duration) }
+    }
+
+    /**
+     * Without this the screen stays forced on for the whole ring duration even after
+     * the call has been answered or declined.
+     */
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.takeIf { it.isHeld }?.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "releaseWakeLock failed", e)
+        }
+        wakeLock = null
     }
 
     private fun transparentStatusAndNavigation() {
@@ -400,7 +404,13 @@ class CallkitIncomingActivity : Activity() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(endedCallkitIncomingBroadcastReceiver)
+        releaseWakeLock()
+        try {
+            unregisterReceiver(endedCallkitIncomingBroadcastReceiver)
+        } catch (e: IllegalArgumentException) {
+            // Registration failed earlier, or onDestroy ran twice.
+            Log.w(TAG, "endedCallkitIncomingBroadcastReceiver was not registered")
+        }
         super.onDestroy()
     }
 

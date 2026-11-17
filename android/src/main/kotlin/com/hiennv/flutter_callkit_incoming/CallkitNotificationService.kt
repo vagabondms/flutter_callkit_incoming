@@ -14,16 +14,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
-import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 
 class CallkitNotificationService : Service() {
 
     companion object {
 
-        private const val FALLBACK_NOTIFICATION_ID = 918273
-        private const val FALLBACK_CHANNEL_ID = "callkit_incoming_fgs_fallback"
+        private const val TAG = "CallkitNotificationService"
 
         private val ActionForeground = listOf(
             CallkitConstants.ACTION_CALL_START,
@@ -38,9 +35,9 @@ class CallkitNotificationService : Service() {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && intent.action in ActionForeground) {
                 data?.let {
-                    if(it.getBoolean(CallkitConstants.EXTRA_CALLKIT_CALLING_SHOW, true)) {
+                    if (it.getBoolean(CallkitConstants.EXTRA_CALLKIT_CALLING_SHOW, true)) {
                         ContextCompat.startForegroundService(context, intent)
-                    }else {
+                    } else {
                         context.startService(intent)
                     }
                 }
@@ -67,29 +64,79 @@ class CallkitNotificationService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action === CallkitConstants.ACTION_CALL_START) {
-            intent.getBundleExtra(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA)
-                ?.let {
-                    if(it.getBoolean(CallkitConstants.EXTRA_CALLKIT_CALLING_SHOW, true)) {
-                        getCallkitNotificationManager()?.createNotificationChanel(it)
-                        showOngoingCallNotification(it)
-                    }else {
+        val bundle = intent?.getBundleExtra(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA)
+        val isForegroundAction = intent?.action in ActionForeground
+        val needsPlaceholder = isForegroundAction &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                bundle?.getBoolean(CallkitConstants.EXTRA_CALLKIT_CALLING_SHOW, true) == true
+        if (needsPlaceholder) {
+            if (!showPlaceholderForegroundNotification(bundle)) {
+                return START_NOT_STICKY
+            }
+        }
+
+        try {
+            when (intent?.action) {
+                CallkitConstants.ACTION_CALL_START -> {
+                    intent.getBundleExtra(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA)
+                        ?.let {
+                            if (it.getBoolean(CallkitConstants.EXTRA_CALLKIT_CALLING_SHOW, true)) {
+                                getCallkitNotificationManager()?.createNotificationChanel(it)
+                                showOngoingCallNotification(it)
+                            } else {
+                                stopSelf()
+                            }
+                        }
+                }
+
+                CallkitConstants.ACTION_CALL_ACCEPT -> {
+                    intent.getBundleExtra(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA)
+                        ?.let {
+                            getCallkitNotificationManager()?.clearIncomingNotification(it, true)
+                            if (it.getBoolean(CallkitConstants.EXTRA_CALLKIT_CALLING_SHOW, true)) {
+                                showOngoingCallNotification(it)
+                            } else {
+                                stopSelf()
+                            }
+                        }
+                }
+
+                null -> {
+                    // OS restarted the service after kill (START_STICKY with null intent).
+                    // Flutter engine may not be running yet — create a standalone manager
+                    // using only Context so we can restore startForeground() without the plugin.
+                    val activeCalls = getDataActiveCalls(this)
+                    val bundle = activeCalls.firstOrNull()?.toBundle()
+                    if (bundle != null) {
+                        val pluginManager = getCallkitNotificationManager()
+                        val manager = pluginManager
+                            ?: CallkitNotificationManager(this, CallkitSoundPlayerManager(this))
+                        manager.createNotificationChanel(bundle)
+                        val notification = manager.getOnGoingCallNotification(bundle, false)
+                        if (notification != null) {
+                            val typeCall = bundle.getInt(CallkitConstants.EXTRA_CALLKIT_TYPE, -1)
+                            startForeground(
+                                notification.id,
+                                notification.notification,
+                                typeCall > 0
+                            )
+                            if (pluginManager == null) manager.destroy()
+                        } else {
+                            if (pluginManager == null) manager.destroy()
+                            stopSelf()
+                        }
+                    } else {
                         stopSelf()
                     }
                 }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to show the ongoing call notification", e)
+            if (needsPlaceholder) {
+                stopSelf()
+            }
         }
-        if (intent?.action === CallkitConstants.ACTION_CALL_ACCEPT) {
-            intent.getBundleExtra(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA)
-                ?.let {
-                    getCallkitNotificationManager()?.clearIncomingNotification(it, true)
-                    if (it.getBoolean(CallkitConstants.EXTRA_CALLKIT_CALLING_SHOW, true)) {
-                        showOngoingCallNotification(it)
-                    }else {
-                        stopSelf()
-                    }
-                }
-        }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     @SuppressLint("MissingPermission")
@@ -98,69 +145,103 @@ class CallkitNotificationService : Service() {
         val callkitNotification =
             getCallkitNotificationManager()?.getOnGoingCallNotification(bundle, false)
         if (callkitNotification != null) {
-            promoteToForeground(callkitNotification.id, callkitNotification.notification)
-        } else {
-            // The plugin singleton can be gone when this service starts (process
-            // death then stale start, engine detached). We were started via
-            // startForegroundService(), so startForeground() must still run —
-            // otherwise Android 12+ kills the app with
-            // ForegroundServiceDidNotStartInTimeException. Satisfy the contract
-            // with a minimal notification, then stop.
-            promoteToForeground(FALLBACK_NOTIFICATION_ID, buildFallbackNotification())
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            val typeCall = bundle.getInt(CallkitConstants.EXTRA_CALLKIT_TYPE, -1)
+            startForeground(
+                callkitNotification.id,
+                callkitNotification.notification,
+                typeCall > 0
+            )
         }
     }
 
-    private fun buildFallbackNotification(): Notification {
+    private fun getOnGoingNotificationId(bundle: Bundle): Int {
+        return bundle.getString(
+            CallkitConstants.EXTRA_CALLKIT_CALLING_ID,
+            bundle.getString(CallkitConstants.EXTRA_CALLKIT_ID, "callkit_incoming")
+        ).hashCode()
+    }
+
+    private fun showPlaceholderForegroundNotification(bundle: Bundle?): Boolean {
+        val notificationId = bundle?.let { getOnGoingNotificationId(it) }
+            ?: "callkit_incoming".hashCode()
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (nm.getNotificationChannel(FALLBACK_CHANNEL_ID) == null) {
-                nm.createNotificationChannel(
+            val notificationManager = getSystemService(NotificationManager::class.java)
+            if (notificationManager?.getNotificationChannel(CallkitNotificationManager.NOTIFICATION_CHANNEL_ID_ONGOING) == null) {
+                notificationManager?.createNotificationChannel(
                     NotificationChannel(
-                        FALLBACK_CHANNEL_ID,
-                        "Ongoing call",
-                        NotificationManager.IMPORTANCE_LOW,
-                    ),
+                        CallkitNotificationManager.NOTIFICATION_CHANNEL_ID_ONGOING,
+                        "Ongoing Call",
+                        NotificationManager.IMPORTANCE_LOW
+                    )
                 )
             }
         }
-        return NotificationCompat.Builder(this, FALLBACK_CHANNEL_ID)
-            .setSmallIcon(applicationInfo.icon)
-            .setContentTitle(applicationInfo.loadLabel(packageManager))
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
+
+        val smallIcon =
+            applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.sym_call_incoming
+
+        val notification =
+            androidx.core.app.NotificationCompat.Builder(
+                this,
+                CallkitNotificationManager.NOTIFICATION_CHANNEL_ID_ONGOING
+            )
+                .setContentTitle(applicationInfo.loadLabel(packageManager))
+                .setContentText("Calling...")
+                .setSmallIcon(smallIcon)
+                .setOngoing(true)
+                .build()
+
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    notificationId,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                )
+            } else {
+                startForeground(notificationId, notification)
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start foreground with the placeholder notification", e)
+            stopSelf()
+            false
+        }
     }
 
-    // FOREGROUND_SERVICE_TYPE_MICROPHONE is only legal while RECORD_AUDIO is granted
-    // (Android 14+ throws SecurityException otherwise), and this service starts
-    // natively at call-accept — before any Dart code could check permissions.
-    private fun promoteToForeground(notificationId: Int, notification: Notification) {
+    private fun startForeground(notificationId: Int, notification: Notification, isVideo: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             var mask = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
-            if (
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            ) {
-                mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // Since Android 14 (API 34), starting a foreground service with the
+                // MICROPHONE or CAMERA type throws a SecurityException unless the
+                // corresponding runtime permission is already granted. Only add the
+                // types whose permission is granted (e.g. the user may answer a call
+                // before the app ever requested RECORD_AUDIO).
+                if (isPermissionGranted(Manifest.permission.RECORD_AUDIO)) {
+                    mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
+                if (isVideo && isPermissionGranted(Manifest.permission.CAMERA)) {
+                    mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                }
             }
-            // Fallback must pin PHONE_CALL explicitly: on targetSdk 34+ the untyped
-            // overload re-applies every manifest-declared type (incl. MICROPHONE),
-            // which would rethrow the very SecurityException caught here.
             try {
                 startForeground(notificationId, notification, mask)
             } catch (e: SecurityException) {
-                Log.w("CallkitNotificationSvc", "startForeground with type mask failed: ${e.message}")
+                Log.w(TAG, "Foreground type rejected; retaining phone call", e)
                 startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL)
             } catch (e: IllegalArgumentException) {
-                Log.w("CallkitNotificationSvc", "startForeground with type mask rejected: ${e.message}")
+                Log.w(TAG, "Foreground type invalid; retaining phone call", e)
                 startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL)
             }
         } else {
             startForeground(notificationId, notification)
         }
     }
+
+    private fun isPermissionGranted(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
 
     override fun onDestroy() {
