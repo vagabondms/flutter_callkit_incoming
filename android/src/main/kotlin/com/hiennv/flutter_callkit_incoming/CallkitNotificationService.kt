@@ -151,6 +151,11 @@ class CallkitNotificationService : Service() {
                 callkitNotification.notification,
                 typeCall > 0
             )
+        } else {
+            // The placeholder has satisfied the FGS deadline. If the engine was
+            // detached, retain the fork's cleanup instead of an endless call chip.
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
         }
     }
 
