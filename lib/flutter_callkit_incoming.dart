@@ -355,13 +355,15 @@ class FlutterCallkitIncoming {
         return CallEventActionCallToggleGroup(id, callUUIDToGroupWith);
       case CallEventConstants.actionCallToggleAudioSession:
         final body = data['body'] as Map<Object?, Object?>?;
-        // Native has always sent this flag as 'isActivate' (both platforms,
-        // unchanged since 3.0.0); the 3.1.0 sealed-class refactor misread it
-        // as 'isActive', throwing on every audio-session toggle.
-        final isActive = body?['isActivate'] as bool?;
-        if (isActive == null) {
+        // Current iOS uses 'isActive'; older iOS versions used 'isActivate'.
+        // Prefer the current key when present, even if malformed: a legacy
+        // value must not hide an invalid current payload.
+        final isActive = body?.containsKey('isActive') == true
+            ? body!['isActive']
+            : body?['isActivate'];
+        if (isActive is! bool) {
           throw const FormatException(
-              '[ACTION_CALL_TOGGLE_AUDIO_SESSION] id is null.');
+              '[ACTION_CALL_TOGGLE_AUDIO_SESSION] isActive must be a bool.');
         }
         return CallEventActionCallToggleAudioSession(isActive);
       case CallEventConstants.actionCallCustom:
