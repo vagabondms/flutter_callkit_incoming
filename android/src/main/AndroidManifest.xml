@@ -24,10 +24,6 @@
         android:name="${applicationId}.PERMISSION_CALL"
         android:protectionLevel="signature" />
 
-    <!-- Only CallkitConnectionService stays exported: Telecom binds it, guarded by
-         BIND_TELECOM_CONNECTION_SERVICE. The incoming screen, the notification service and
-         the event receiver are reached only through explicit intents and PendingIntents
-         sent by this app, so they are not exposed to other apps. -->
     <application>
 
         <activity
@@ -38,7 +34,7 @@
             android:showWhenLocked="true"
             android:turnScreenOn="true"
             android:configChanges="orientation"
-            android:exported="false"
+            android:exported="true"
             android:launchMode="singleInstance"
             android:allowTaskReparenting="false"
             android:theme="@style/CallkitIncomingTheme"
@@ -58,7 +54,7 @@
         <receiver
             android:name="com.hiennv.flutter_callkit_incoming.CallkitIncomingBroadcastReceiver"
             android:enabled="true"
-            android:exported="false"
+            android:exported="true"
             android:permission="${applicationId}.PERMISSION_CALL">
             <intent-filter>
                 <action android:name="${applicationId}.com.hiennv.flutter_callkit_incoming.ACTION_CALL_INCOMING" />
@@ -71,7 +67,7 @@
 
         <service
             android:enabled="true"
-            android:exported="false"
+            android:exported="true"
             android:stopWithTask="false"
             android:foregroundServiceType="phoneCall|microphone"
             android:permission="${applicationId}.PERMISSION_CALL"
