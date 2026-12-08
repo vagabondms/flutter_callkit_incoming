@@ -8,44 +8,8 @@ import com.fasterxml.jackson.core.type.TypeReference
 
 private const val CALLKIT_PREFERENCES_FILE_NAME = "flutter_callkit_incoming"
 private const val SHARED_PREFS_TAG = "CallkitSharedPrefs"
-private const val ACTIVE_CALLS_KEY = "ACTIVE_CALLS"
 private var prefs: SharedPreferences? = null
 private var editor: SharedPreferences.Editor? = null
-private var activeCallsStore: ActiveCallsStore? = null
-
-/**
- * ACTIVE_CALLS carries each call's `extra`, which apps may fill with call credentials, so it is
- * only persisted encrypted with an Android Keystore key. See [ActiveCallsStore].
- */
-@Synchronized
-private fun activeCallsStore(context: Context): ActiveCallsStore {
-    activeCallsStore?.let { return it }
-    val appPrefs = context.applicationContext
-        .getSharedPreferences(CALLKIT_PREFERENCES_FILE_NAME, Context.MODE_PRIVATE)
-    val storage = object : ActiveCallsStorage {
-        override fun get(): String? = appPrefs.getString(ACTIVE_CALLS_KEY, null)
-        override fun put(value: String) {
-            appPrefs.edit().putString(ACTIVE_CALLS_KEY, value).commit()
-        }
-        override fun remove() {
-            appPrefs.edit().remove(ACTIVE_CALLS_KEY).commit()
-        }
-    }
-    return ActiveCallsStore(
-        storage,
-        KeystoreActiveCallsCipher.createOrNull(),
-    ) { message -> Log.w(SHARED_PREFS_TAG, message) }.also { activeCallsStore = it }
-}
-
-private fun readActiveCallsJson(context: Context?): String {
-    if (context == null) return ActiveCallsStore.EMPTY_JSON
-    return activeCallsStore(context).readJson()
-}
-
-private fun writeActiveCallsJson(context: Context?, json: String) {
-    if (context == null) return
-    activeCallsStore(context).writeJson(json)
-}
 
 private fun initInstance(context: Context) {
     prefs = context.getSharedPreferences(CALLKIT_PREFERENCES_FILE_NAME, Context.MODE_PRIVATE)
@@ -66,18 +30,17 @@ fun addCall(context: Context?, data: Data, isAccepted: Boolean = false) {
         data.isAccepted = isAccepted
         arrayData.add(data)
     }
-    writeActiveCallsJson(context, Utils.getGsonInstance().writeValueAsString(arrayData))
+    writeActiveCallsJson(context, Utils.getGsonInstance().writeValueAsString(arrayData)) // WSD-342 fork
 }
 
 fun removeCall(context: Context?, data: Data) {
     val arrayData = readActiveCalls(context)
     arrayData.remove(data)
-    writeActiveCallsJson(context, Utils.getGsonInstance().writeValueAsString(arrayData))
+    writeActiveCallsJson(context, Utils.getGsonInstance().writeValueAsString(arrayData)) // WSD-342 fork
 }
 
 fun removeAllCalls(context: Context?) {
-    if (context == null) return
-    activeCallsStore(context).clear()
+    clearActiveCalls(context) // WSD-342 fork
 }
 
 fun getPluginCallbackHandle(context: Context?): Long? {
@@ -93,12 +56,12 @@ fun getDataActiveCalls(context: Context?): ArrayList<Data> {
 }
 
 fun getDataActiveCallsForFlutter(context: Context?): ArrayList<Map<String, Any?>> {
-    val json = readActiveCallsJson(context)
+    val json = readActiveCallsJson(context) // WSD-342 fork
     return try {
         Utils.getGsonInstance().readValue(json, object : TypeReference<ArrayList<Map<String, Any?>>>() {})
     } catch (e: Exception) {
         Log.w(SHARED_PREFS_TAG, "ACTIVE_CALLS unreadable — resetting to empty: ${e.message}")
-        writeActiveCallsJson(context, ActiveCallsStore.EMPTY_JSON)
+        writeActiveCallsJson(context, "[]") // WSD-342 fork
         arrayListOf()
     }
 }
@@ -110,12 +73,12 @@ fun getDataActiveCallsForFlutter(context: Context?): ArrayList<Map<String, Any?>
  * keeps the invariant: this store can always be read.
  */
 private fun readActiveCalls(context: Context?): ArrayList<Data> {
-    val json = readActiveCallsJson(context)
+    val json = readActiveCallsJson(context) // WSD-342 fork
     return try {
         Utils.getGsonInstance().readValue(json, object : TypeReference<ArrayList<Data>>() {})
     } catch (e: Exception) {
         Log.w(SHARED_PREFS_TAG, "ACTIVE_CALLS unreadable — resetting to empty: ${e.message}")
-        writeActiveCallsJson(context, ActiveCallsStore.EMPTY_JSON)
+        writeActiveCallsJson(context, "[]") // WSD-342 fork
         arrayListOf()
     }
 }
