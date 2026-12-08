@@ -18,7 +18,6 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.core.content.ContextCompat
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -68,13 +67,7 @@ class CallkitSoundPlayerManager(private val context: Context) {
         }
 
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
-        // SCREEN_OFF comes from the system, which still reaches a non-exported receiver.
-        ContextCompat.registerReceiver(
-            context,
-            screenOffCallkitIncomingBroadcastReceiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
+        registerInternalReceiver(context, screenOffCallkitIncomingBroadcastReceiver, filter) // WSD-349 fork
     }
 
     fun stop() {
