@@ -17,6 +17,7 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.drawable.Drawable
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
 import android.os.Build
 import android.os.Bundle
@@ -121,18 +122,14 @@ class CallkitIncomingActivity : Activity() {
         setContentView(R.layout.activity_callkit_incoming)
         initView()
         incomingData(intent)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(
-                endedCallkitIncomingBroadcastReceiver,
-                IntentFilter("${packageName}.${ACTION_ENDED_CALL_INCOMING}"),
-                Context.RECEIVER_NOT_EXPORTED,
-            )
-        } else {
-            registerReceiver(
-                endedCallkitIncomingBroadcastReceiver,
-                IntentFilter("${packageName}.${ACTION_ENDED_CALL_INCOMING}")
-            )
-        }
+        // Not exported on every API level: below API 33 a plain registerReceiver() accepts
+        // the close request from any app. ContextCompat guards it with a signature permission.
+        ContextCompat.registerReceiver(
+            this,
+            endedCallkitIncomingBroadcastReceiver,
+            IntentFilter("${packageName}.${ACTION_ENDED_CALL_INCOMING}"),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         FlutterCallkitIncomingPlugin.getInstance()?.getCallkitSoundPlayerManager()?.keepRingingOnFullScreen();
     }
 
