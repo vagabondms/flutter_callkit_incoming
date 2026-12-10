@@ -30,18 +30,17 @@ fun addCall(context: Context?, data: Data, isAccepted: Boolean = false) {
         data.isAccepted = isAccepted
         arrayData.add(data)
     }
-    putString(context, "ACTIVE_CALLS", Utils.getGsonInstance().writeValueAsString(arrayData))
+    writeActiveCallsJson(context, Utils.getGsonInstance().writeValueAsString(arrayData)) // WSD-342 fork
 }
 
 fun removeCall(context: Context?, data: Data) {
     val arrayData = readActiveCalls(context)
     arrayData.remove(data)
-    putString(context, "ACTIVE_CALLS", Utils.getGsonInstance().writeValueAsString(arrayData))
+    writeActiveCallsJson(context, Utils.getGsonInstance().writeValueAsString(arrayData)) // WSD-342 fork
 }
 
 fun removeAllCalls(context: Context?) {
-    putString(context, "ACTIVE_CALLS", "[]")
-    remove(context, "ACTIVE_CALLS")
+    clearActiveCalls(context) // WSD-342 fork
 }
 
 fun getPluginCallbackHandle(context: Context?): Long? {
@@ -57,12 +56,12 @@ fun getDataActiveCalls(context: Context?): ArrayList<Data> {
 }
 
 fun getDataActiveCallsForFlutter(context: Context?): ArrayList<Map<String, Any?>> {
-    val json = getString(context, "ACTIVE_CALLS", "[]") ?: "[]"
+    val json = readActiveCallsJson(context) // WSD-342 fork
     return try {
         Utils.getGsonInstance().readValue(json, object : TypeReference<ArrayList<Map<String, Any?>>>() {})
     } catch (e: Exception) {
         Log.w(SHARED_PREFS_TAG, "ACTIVE_CALLS unreadable — resetting to empty: ${e.message}")
-        putString(context, "ACTIVE_CALLS", "[]")
+        writeActiveCallsJson(context, "[]") // WSD-342 fork
         arrayListOf()
     }
 }
@@ -74,12 +73,12 @@ fun getDataActiveCallsForFlutter(context: Context?): ArrayList<Map<String, Any?>
  * keeps the invariant: this store can always be read.
  */
 private fun readActiveCalls(context: Context?): ArrayList<Data> {
-    val json = getString(context, "ACTIVE_CALLS", "[]") ?: "[]"
+    val json = readActiveCallsJson(context) // WSD-342 fork
     return try {
         Utils.getGsonInstance().readValue(json, object : TypeReference<ArrayList<Data>>() {})
     } catch (e: Exception) {
         Log.w(SHARED_PREFS_TAG, "ACTIVE_CALLS unreadable — resetting to empty: ${e.message}")
-        putString(context, "ACTIVE_CALLS", "[]")
+        writeActiveCallsJson(context, "[]") // WSD-342 fork
         arrayListOf()
     }
 }
