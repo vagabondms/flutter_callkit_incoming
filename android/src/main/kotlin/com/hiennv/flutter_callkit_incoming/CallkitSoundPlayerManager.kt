@@ -67,7 +67,7 @@ class CallkitSoundPlayerManager(private val context: Context) {
         }
 
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
-        context.registerReceiver(screenOffCallkitIncomingBroadcastReceiver, filter)
+        registerInternalReceiver(context, screenOffCallkitIncomingBroadcastReceiver, filter) // WSD-349 fork
     }
 
     fun stop() {
